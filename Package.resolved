@@ -1,5 +1,5 @@
 {
-  "originHash" : "88b68eec075cd78615da285c07eb0c1e29f1a16a5f8ec817b54b81d48f7b3a69",
+  "originHash" : "c0520adbdec61dab3af312a00793a7fb308a485f08a7cf3e5054b951e69fb4f1",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -308,12 +308,30 @@
       }
     },
     {
+      "identity" : "swift-syntax",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftlang/swift-syntax.git",
+      "state" : {
+        "revision" : "6673b05995983461eef015c4768f1483c245db22",
+        "version" : "603.0.0-prerelease-2025-09-15"
+      }
+    },
+    {
       "identity" : "swift-system",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-system",
       "state" : {
         "revision" : "395a77f0aa927f0ff73941d7ac35f2b46d47c9db",
         "version" : "1.6.3"
+      }
+    },
+    {
+      "identity" : "swift-testing",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftlang/swift-testing.git",
+      "state" : {
+        "branch" : "main",
+        "revision" : "56506bf81f8d0b484be711539806e1adba02afe7"
       }
     },
     {
