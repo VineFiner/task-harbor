@@ -1,12 +1,24 @@
 import Foundation
 import Logging
 
+public struct ProducedArtifact: Sendable {
+    public let path: String
+    public let name: String?
+    public let contentType: String?
+    public init(path: String, name: String? = nil, contentType: String? = nil) {
+        self.path = path
+        self.name = name
+        self.contentType = contentType
+    }
+}
+
 public protocol BuildEventReporter: Sendable {
     func jobStarted(key: String, name: String?)
     func jobFinished(key: String, name: String?, success: Bool, errorMessage: String?)
     func stepStarted(jobKey: String, index: Int, name: String?, run: String?)
     func stepOutput(jobKey: String, index: Int, stdout: String, stderr: String)
     func stepFinished(jobKey: String, index: Int, success: Bool, exitCode: Int32, errorMessage: String?)
+    func stepArtifacts(jobKey: String, index: Int, artifacts: [ProducedArtifact])
 }
 
 public struct BuildEngine: Sendable {
@@ -90,8 +102,22 @@ public struct BuildEngine: Sendable {
                 reporter?.stepStarted(jobKey: jobKey, index: idx, name: stepName, run: run)
                 logger.info("Run step: \(stepName) in job \(jobKey)")
                 do {
-                    let result = try await subprocess.executeShell(run, in: workingDirectory, env: stepEnv, timeout: step.timeoutSeconds.map { TimeInterval($0) })
-                    reporter?.stepOutput(jobKey: jobKey, index: idx, stdout: result.standardOutput, stderr: result.standardError)
+                    let result = try await subprocess.executeShellStreaming(
+                        run,
+                        in: workingDirectory,
+                        env: stepEnv,
+                        timeout: step.timeoutSeconds.map { TimeInterval($0) },
+                        onStdout: { chunk in
+                            if !chunk.isEmpty {
+                                reporter?.stepOutput(jobKey: jobKey, index: idx, stdout: chunk, stderr: "")
+                            }
+                        },
+                        onStderr: { chunk in
+                            if !chunk.isEmpty {
+                                reporter?.stepOutput(jobKey: jobKey, index: idx, stdout: "", stderr: chunk)
+                            }
+                        }
+                    )
                     if result.exitCode != 0 {
                         let msg = "Step failed (job=\(jobKey)): exit=\(result.exitCode) stderr=\(result.standardError)"
                         logger.error("\(msg)")
@@ -99,6 +125,25 @@ public struct BuildEngine: Sendable {
                         return (false, msg)
                     }
                     reporter?.stepFinished(jobKey: jobKey, index: idx, success: true, exitCode: result.exitCode, errorMessage: nil)
+                    if let arts = step.artifacts, !arts.isEmpty {
+                        let produced: [ProducedArtifact] = arts.map { a in
+                            let raw = a.path
+                            let abs: String
+                            if raw.hasPrefix("/") {
+                                abs = raw
+                            } else if let wd = workingDirectory {
+                                abs = wd.appendingPathComponent(raw).path
+                            } else {
+                                abs = raw
+                            }
+                            return ProducedArtifact(
+                                path: abs,
+                                name: a.name ?? URL(fileURLWithPath: abs).lastPathComponent,
+                                contentType: a.contentType
+                            )
+                        }
+                        reporter?.stepArtifacts(jobKey: jobKey, index: idx, artifacts: produced)
+                    }
                 } catch {
                     let msg = "Subprocess error in job \(jobKey): \(error.localizedDescription)"
                     logger.error("\(msg)")

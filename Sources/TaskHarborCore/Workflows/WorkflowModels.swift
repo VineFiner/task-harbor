@@ -3,11 +3,22 @@ import Foundation
 public struct WorkflowSpec: Codable, Sendable {
     public struct Job: Codable, Sendable {
         public struct Step: Codable, Sendable {
+            public struct Artifact: Codable, Sendable {
+                public let path: String
+                public let name: String?
+                public let contentType: String?
+                public init(path: String, name: String? = nil, contentType: String? = nil) {
+                    self.path = path
+                    self.name = name
+                    self.contentType = contentType
+                }
+            }
             public let name: String?
             public let run: String?
             public let uses: String?
             public let env: [String:String]?
             public let timeoutSeconds: Int?
+            public let artifacts: [Artifact]?
         }
         public let name: String?
         public let needs: [String]?

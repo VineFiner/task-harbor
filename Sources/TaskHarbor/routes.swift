@@ -34,4 +34,6 @@ func routes(_ app: Application) throws {
     }
     try app.register(collection: WorkflowController())
     try app.register(collection: WebhookController())
+    try app.register(collection: LogStreamController())
+    try app.register(collection: TemplateController())
 }

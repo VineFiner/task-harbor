@@ -28,6 +28,8 @@ public func configure(_ app: Application) async throws {
     // 初始化日志管理器（阶段6）
     let logsRoot = URL(fileURLWithPath: app.directory.workingDirectory)
     app.logFiles = LogFileManager(baseDirectory: logsRoot)
+    // 实时日志广播器
+    app.logBroadcaster = LogBroadcaster()
 
     // 阶段7：安全与限流
     let rateLimit = Int(ProcessInfo.processInfo.environment["RATE_LIMIT"] ?? "") ?? 100
@@ -149,21 +151,33 @@ private func loadWorkflowSpec(app: Application, repository: String, workflow: St
     // 若文件不存在则退化为单步 echo 工作流
     let fm = FileManager.default
     if !fm.fileExists(atPath: url.path) {
-        let defaultYAML = """
-        name: default
-        jobs:
-          build:
-            name: build
-            steps:
-              - name: echo
-                run: echo 'No workflow found, running default'
-        """
-        let vr = app.yamlValidator.validate(defaultYAML)
-        if vr.valid {
-            return try app.yamlValidator.parse(defaultYAML)
-        } else {
-            let msgs = vr.errors.map { $0.message }
-            throw Abort(.badRequest, reason: "Invalid default workflow yaml: \(msgs.joined(separator: "; "))")
+        // 若缺少工作流文件，优先按内置模板回退
+        switch workflow.lowercased() {
+        case "flutter-android":
+            // 使用内置 Flutter Android 模板（可按需定制 options）
+            let spec = TemplatesRegistry.make(.flutterAndroid, options: [
+                "repoDir": "repo",
+                "aabPath": "repo/build/app/outputs/bundle/release/app-release.aab"
+            ])
+            return spec
+        default:
+            // 回退为默认单步 echo
+            let defaultYAML = """
+            name: default
+            jobs:
+              build:
+                name: build
+                steps:
+                  - name: echo
+                    run: echo 'No workflow found, running default'
+            """
+            let vr = app.yamlValidator.validate(defaultYAML)
+            if vr.valid {
+                return try app.yamlValidator.parse(defaultYAML)
+            } else {
+                let msgs = vr.errors.map { $0.message }
+                throw Abort(.badRequest, reason: "Invalid default workflow yaml: \(msgs.joined(separator: "; "))")
+            }
         }
     }
 

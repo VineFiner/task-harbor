@@ -54,15 +54,19 @@ final class BuildDBReporter: BuildEventReporter {
     }
 
     func stepOutput(jobKey: String, index: Int, stdout: String, stderr: String) {
-        // 统一写入构建聚合日志
+        // 写入聚合日志 + 实时广播
         Task {
             do {
-                try await app.logFiles.append(buildID: buildId, text: stdout)
+                if !stdout.isEmpty {
+                    try await app.logFiles.append(buildID: buildId, text: stdout)
+                    await app.logBroadcaster.publish(buildID: buildId, chunk: stdout)
+                }
                 if !stderr.isEmpty {
                     try await app.logFiles.append(buildID: buildId, text: stderr)
+                    await app.logBroadcaster.publish(buildID: buildId, chunk: stderr)
                 }
             } catch {
-                app.logger.error("append log error: \(error.localizedDescription)")
+                app.logger.error("append/broadcast log error: \(error.localizedDescription)")
             }
         }
     }
@@ -79,6 +83,70 @@ final class BuildDBReporter: BuildEventReporter {
                 try await step.save(on: app.db)
             } catch {
                 app.logger.error("stepFinished persist error: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    // 采集并登记步骤产物（由引擎在步骤成功后触发）
+    func stepArtifacts(jobKey: String, index: Int, artifacts: [ProducedArtifact]) {
+        Task {
+            do {
+                let job = try await ensureJob(key: jobKey, name: nil)
+                _ = try job.requireID()
+                let workdir = app.directory.workingDirectory
+                let destDir = URL(fileURLWithPath: workdir)
+                    .appendingPathComponent("data", isDirectory: true)
+                    .appendingPathComponent("artifacts", isDirectory: true)
+                    .appendingPathComponent(buildId.uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+                for art in artifacts {
+                    let srcURL = URL(fileURLWithPath: art.path)
+                    guard FileManager.default.fileExists(atPath: srcURL.path) else {
+                        app.logger.warning("artifact not found: \(srcURL.path)")
+                        continue
+                    }
+                    let filename = art.name ?? srcURL.lastPathComponent
+                    var dstURL = destDir.appendingPathComponent(filename, isDirectory: false)
+
+                    // 若目标重名，添加序号后缀避免覆盖
+                    if FileManager.default.fileExists(atPath: dstURL.path) {
+                        let baseName = dstURL.deletingPathExtension().lastPathComponent
+                        let ext = dstURL.pathExtension.isEmpty ? "" : ".\(dstURL.pathExtension)"
+                        var i = 1
+                        while true {
+                            let candidate = destDir.appendingPathComponent("\(baseName).\(i)\(ext)")
+                            if !FileManager.default.fileExists(atPath: candidate.path) {
+                                dstURL = candidate
+                                break
+                            }
+                            i += 1
+                        }
+                    }
+
+                    do {
+                        // 复制文件到 artifacts 目录
+                        if FileManager.default.fileExists(atPath: dstURL.path) {
+                            try FileManager.default.removeItem(at: dstURL)
+                        }
+                        try FileManager.default.copyItem(at: srcURL, to: dstURL)
+                    } catch {
+                        app.logger.error("copy artifact failed: src=\(srcURL.path) dst=\(dstURL.path) err=\(error.localizedDescription)")
+                        continue
+                    }
+
+                    // 登记入库
+                    let dataSize = (try? Data(contentsOf: dstURL).count) ?? 0
+                    let a = Artifact()
+                    a.$build.id = buildId
+                    a.name = dstURL.lastPathComponent
+                    a.path = dstURL.path
+                    a.contentType = art.contentType
+                    a.size = dataSize
+                    try await a.save(on: app.db)
+                }
+            } catch {
+                app.logger.error("stepArtifacts persist error: \(error.localizedDescription)")
             }
         }
     }

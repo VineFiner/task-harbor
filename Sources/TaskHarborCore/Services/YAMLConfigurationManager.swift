@@ -42,6 +42,14 @@ public struct YAMLConfigurationManager: YAMLConfigurationManaging, Sendable {
                     if step.run == nil && step.uses == nil {
                         errors.append(.init("job \(jobName) 的 step[\(idx)] 需要 run 或 uses 之一"))
                     }
+                    if let arts = step.artifacts {
+                        for (aidx, a) in arts.enumerated() {
+                            let p = a.path.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if p.isEmpty {
+                                errors.append(.init("job \(jobName) 的 step[\(idx)].artifacts[\(aidx)] 缺少 path"))
+                            }
+                        }
+                    }
                 }
                 if let needs = job.needs {
                     for need in needs where spec.jobs[need] == nil {
