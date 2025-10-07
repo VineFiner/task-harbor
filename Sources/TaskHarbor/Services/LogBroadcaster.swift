@@ -8,6 +8,12 @@ actor LogBroadcaster {
         let continuation: AsyncStream<String>.Continuation
     }
     private var subscribers: [UUID: [Subscriber]] = [:] // buildID -> subscribers
+    // 可选指标：计数广播片段/完成次数
+    private var metrics: BuildMetrics?
+
+    func attach(metrics: BuildMetrics) {
+        self.metrics = metrics
+    }
 
     // 订阅指定 buildID 的日志流
     func subscribe(buildID: UUID) -> (id: UUID, stream: AsyncStream<String>) {
@@ -34,6 +40,7 @@ actor LogBroadcaster {
         for s in list {
             s.continuation.yield(chunk)
         }
+        metrics?.inc("log_broadcast_chunks_total")
     }
 
     // 完成一个 build 的所有订阅（可在构建结束时调用）
@@ -42,6 +49,7 @@ actor LogBroadcaster {
         for s in list {
             s.continuation.finish()
         }
+        metrics?.inc("log_broadcast_finishes_total")
     }
 }
 

@@ -19,7 +19,16 @@ func routes(_ app: Application) throws {
         .ok
     }
     app.get("health", "ready") { req async -> HTTPStatus in
-        .ok
+        // DB 可达 + 工作区可写 + 磁盘可用阈值
+        do {
+            _ = try await WebhookEvent.query(on: req.db).count()
+        } catch {
+            return .serviceUnavailable
+        }
+        guard req.application.workspaces.isWritable() else { return .serviceUnavailable }
+        let ratio = req.application.fsHealth.diskAvailableRatio(at: req.application.directory.workingDirectory) ?? 0.0
+        let threshold = Double(Int(ProcessInfo.processInfo.environment["DISK_READY_THRESHOLD_PERCENT"] ?? "") ?? 10) / 100.0
+        return ratio > threshold ? .ok : .serviceUnavailable
     }
 
     try app.register(collection: TodoController())
@@ -36,4 +45,7 @@ func routes(_ app: Application) throws {
     try app.register(collection: WebhookController())
     try app.register(collection: LogStreamController())
     try app.register(collection: TemplateController())
+    try app.register(collection: RepositoriesController())
+    try app.register(collection: CredentialsController())
+    try app.register(collection: WebhookConfigsController())
 }

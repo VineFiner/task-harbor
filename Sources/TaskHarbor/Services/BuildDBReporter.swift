@@ -57,13 +57,16 @@ final class BuildDBReporter: BuildEventReporter {
         // 写入聚合日志 + 实时广播
         Task {
             do {
+                let redact = app.redactor
                 if !stdout.isEmpty {
-                    try await app.logFiles.append(buildID: buildId, text: stdout)
-                    await app.logBroadcaster.publish(buildID: buildId, chunk: stdout)
+                    let out = redact.redact(stdout)
+                    try await app.logFiles.append(buildID: buildId, text: out)
+                    await app.logBroadcaster.publish(buildID: buildId, chunk: out)
                 }
                 if !stderr.isEmpty {
-                    try await app.logFiles.append(buildID: buildId, text: stderr)
-                    await app.logBroadcaster.publish(buildID: buildId, chunk: stderr)
+                    let err = redact.redact(stderr)
+                    try await app.logFiles.append(buildID: buildId, text: err)
+                    await app.logBroadcaster.publish(buildID: buildId, chunk: err)
                 }
             } catch {
                 app.logger.error("append/broadcast log error: \(error.localizedDescription)")

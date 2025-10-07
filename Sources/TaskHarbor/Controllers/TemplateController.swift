@@ -32,11 +32,7 @@ struct TemplateController: RouteCollection {
         let yaml = try encoder.encode(spec)
 
         // 保存到 data/workflows/{repo}/{name}.yaml
-        let workdir = req.application.directory.workingDirectory
-        let dirURL = URL(fileURLWithPath: workdir)
-            .appendingPathComponent("data", isDirectory: true)
-            .appendingPathComponent("workflows", isDirectory: true)
-            .appendingPathComponent(body.repository, isDirectory: true)
+        let dirURL = RepositoryPathResolver.workflowsDir(app: req.application, repo: body.repository)
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
         let fileURL = dirURL.appendingPathComponent("\(body.name).yaml", isDirectory: false)
 

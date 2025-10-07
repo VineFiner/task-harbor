@@ -33,6 +33,11 @@ struct BuildController: RouteCollection {
         build.workflowName = input.workflow ?? "default"
         build.status = BuildStatus.queued.rawValue
         build.environment = input.environment
+        // 环境区分（dev/prod等），默认 dev
+        build.profile = {
+            let v = (input as BuildTriggerRequest).profile?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (v?.isEmpty == false ? v : "dev")
+        }()
 
         try await build.save(on: req.db)
         // metrics
@@ -191,6 +196,7 @@ struct BuildController: RouteCollection {
         newBuild.commit = original.commit
         newBuild.workflowName = original.workflowName
         newBuild.environment = original.environment
+        newBuild.profile = original.profile
         newBuild.status = BuildStatus.queued.rawValue
         try await newBuild.save(on: req.db)
 

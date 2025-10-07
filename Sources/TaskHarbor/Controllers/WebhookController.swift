@@ -1,6 +1,7 @@
 import Vapor
 import TaskHarborCore
 import CryptoKit
+import Fluent
 
 struct WebhookController: RouteCollection {
     func boot(routes: any RoutesBuilder) throws {
@@ -8,11 +9,20 @@ struct WebhookController: RouteCollection {
         wh.post("github", use: handleGitHub)
         wh.post("gitlab", use: handleGitLab)
         wh.post("bitbucket", use: handleBitbucket)
+
+        // List webhook events under /api/v1/webhooks/events
+        let api = routes.grouped("api", "v1", "webhooks")
+        api.get("events", use: listEvents)
     }
 
     // MARK: - GitHub
 
     func handleGitHub(_ req: Request) async throws -> HTTPStatus {
+        // 幂等：delivery id
+        if let delivery = req.headers.first(name: "X-Github-Delivery"), let body = req.body.data {
+            let isNew = try await req.application.webhookEvents.recordIfNew(provider: "github", eventId: delivery, payload: body, db: req.db)
+            if !isNew { return .accepted }
+        }
         // 校验签名（可选：GITHUB_WEBHOOK_SECRET 未设置则跳过）
         let secret = ProcessInfo.processInfo.environment["GITHUB_WEBHOOK_SECRET"]
         if let secret, !secret.isEmpty {
@@ -59,6 +69,10 @@ struct WebhookController: RouteCollection {
     // MARK: - GitLab
 
     func handleGitLab(_ req: Request) async throws -> HTTPStatus {
+        if let eventUUID = req.headers.first(name: "X-Gitlab-Event-UUID"), let body = req.body.data {
+            let isNew = try await req.application.webhookEvents.recordIfNew(provider: "gitlab", eventId: eventUUID, payload: body, db: req.db)
+            if !isNew { return .accepted }
+        }
         let secret = ProcessInfo.processInfo.environment["GITLAB_WEBHOOK_SECRET"]
         if let secret, !secret.isEmpty {
             guard let token = req.headers.first(name: "X-Gitlab-Token"), token == secret else {
@@ -86,6 +100,10 @@ struct WebhookController: RouteCollection {
     // MARK: - Bitbucket
 
     func handleBitbucket(_ req: Request) async throws -> HTTPStatus {
+        if let reqId = req.headers.first(name: "X-Request-UUID") ?? req.headers.first(name: "X-Attempt-Number"), let body = req.body.data {
+            let isNew = try await req.application.webhookEvents.recordIfNew(provider: "bitbucket", eventId: reqId, payload: body, db: req.db)
+            if !isNew { return .accepted }
+        }
         // Bitbucket Cloud 常见为 X-Hub-Signature: sha256=...
         let secret = ProcessInfo.processInfo.environment["BITBUCKET_WEBHOOK_SECRET"]
         if let secret, !secret.isEmpty {
@@ -152,5 +170,60 @@ struct WebhookController: RouteCollection {
         var diff: UInt8 = 0
         for i in 0..<la.count { diff |= la[i] ^ lb[i] }
         return diff == 0
+    }
+
+    // MARK: - Events List (GET /api/v1/webhooks/events)
+    struct WebhookEventDTO: Content {
+        let id: UUID
+        let provider: String
+        let eventId: String
+        let hash: String
+        let receivedAt: Date?
+    }
+
+    struct WebhookEventsResponse: Content {
+        let items: [WebhookEventDTO]
+        let page: Int
+        let size: Int
+        let total: Int
+    }
+
+    func listEvents(_ req: Request) async throws -> WebhookEventsResponse {
+        struct Query: Decodable {
+            let provider: String?
+            let page: Int?
+            let size: Int?
+        }
+        let q = try req.query.decode(Query.self)
+        let page = max(1, q.page ?? 1)
+        let size = min(100, max(1, q.size ?? 20))
+        let offset = (page - 1) * size
+
+        var base = WebhookEvent.query(on: req.db)
+        if let p = q.provider, !p.isEmpty {
+            base = base.filter(\WebhookEvent.$provider == p)
+        }
+        let total = try await base.count()
+
+        var listQuery = WebhookEvent.query(on: req.db)
+        if let p = q.provider, !p.isEmpty {
+            listQuery = listQuery.filter(\WebhookEvent.$provider == p)
+        }
+        let items = try await listQuery
+            .sort(\WebhookEvent.$receivedAt, .descending)
+            .range(offset..<(offset + size))
+            .all()
+
+        let dtos: [WebhookEventDTO] = items.compactMap { ev in
+            guard let id = ev.id else { return nil }
+            return WebhookEventDTO(
+                id: id,
+                provider: ev.provider,
+                eventId: ev.eventId,
+                hash: ev.hash,
+                receivedAt: ev.receivedAt
+            )
+        }
+        return WebhookEventsResponse(items: dtos, page: page, size: size, total: total)
     }
 }

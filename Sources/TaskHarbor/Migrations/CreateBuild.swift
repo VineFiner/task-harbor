@@ -10,6 +10,7 @@ struct CreateBuild: AsyncMigration {
             .field("workflow_name", .string, .required)
             .field("status", .string, .required)
             .field("environment", .json)
+            .field("profile", .string)
             .field("created_at", .datetime)
             .field("updated_at", .datetime)
             .field("started_at", .datetime)

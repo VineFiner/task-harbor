@@ -30,13 +30,13 @@ struct LogStreamController: RouteCollection {
                             .split(separator: "\n", omittingEmptySubsequences: false)
                             .map { "data: \($0)" }
                             .joined(separator: "\n") + "\n\n"
-                        var buffer = allocator.buffer(string: ssePayload)
+                        let buffer = allocator.buffer(string: ssePayload)
                         _ = try? await writer.write(.buffer(buffer)).get()
                     }
                     await req.application.logBroadcaster.unsubscribe(buildID: id, id: subId)
-                    _ = try? await writer.write(.end).get()
+                    _ = try await writer.write(.end).get()
                 } catch {
-                    var buffer = allocator.buffer(string: "data: [stream-error] \(error)\n\n")
+                    let buffer = allocator.buffer(string: "data: [stream-error] \(error)\n\n")
                     _ = try? await writer.write(.buffer(buffer)).get()
                     _ = try? await writer.write(.end).get()
                 }

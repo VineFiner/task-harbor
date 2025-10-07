@@ -25,6 +25,9 @@ public final class Build: Model, Content, @unchecked Sendable {
     @OptionalField(key: "environment")
     public var environment: [String: String]?
 
+    @OptionalField(key: "profile")
+    public var profile: String?
+
     @Timestamp(key: "created_at", on: .create)
     public var createdAt: Date?
 
@@ -48,7 +51,8 @@ public final class Build: Model, Content, @unchecked Sendable {
                 commit: String,
                 workflowName: String,
                 status: String,
-                environment: [String: String]? = nil) {
+                environment: [String: String]? = nil,
+                profile: String? = nil) {
         self.id = id
         self.repository = repository
         self.branch = branch
@@ -56,6 +60,7 @@ public final class Build: Model, Content, @unchecked Sendable {
         self.workflowName = workflowName
         self.status = status
         self.environment = environment
+        self.profile = profile
     }
 }
 

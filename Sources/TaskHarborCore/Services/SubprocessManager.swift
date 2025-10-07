@@ -92,7 +92,7 @@ public actor SubprocessManager {
                             }
                         } catch {
                             // 将错误以 stderr 形式抛到流里，便于错误可视
-                            continuation.yield((1, "Subprocess streaming error: \\(error)\\n"))
+                            continuation.yield((1, "Subprocess streaming error: \(error)\n"))
                         }
                         continuation.finish()
                     }

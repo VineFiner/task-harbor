@@ -24,10 +24,25 @@ public protocol BuildEventReporter: Sendable {
 public struct BuildEngine: Sendable {
     public let logger: Logger
     public let subprocess: SubprocessManager
+    // 可插拔的日志与制品/状态回调（最佳实践，默认不注入以保持现有行为）
+    public let logSink: (any LogSink)?
+    public let artifactSink: (any ArtifactSink)?
+    public let statusSink: (any StatusSink)?
+    // 可选事件总线：存在时发布生命周期事件（默认不注入，行为不变）
+    public let eventBus: (any BuildEventBus)?
 
-    public init(logger: Logger, subprocess: SubprocessManager) {
+    public init(logger: Logger,
+                subprocess: SubprocessManager,
+                logSink: (any LogSink)? = nil,
+                artifactSink: (any ArtifactSink)? = nil,
+                statusSink: (any StatusSink)? = nil,
+                eventBus: (any BuildEventBus)? = nil) {
         self.logger = logger
         self.subprocess = subprocess
+        self.logSink = logSink
+        self.artifactSink = artifactSink
+        self.statusSink = statusSink
+        self.eventBus = eventBus
     }
 
     // 运行工作流：基于 needs 分批并行执行，同批内并行，任一失败则短路
@@ -58,7 +73,9 @@ public struct BuildEngine: Sendable {
                 for jobKey in ready {
                     guard let job = pending[jobKey] else { continue }
                     let jobEnv = mergeEnv(baseEnv, job.env)
+                    eventBus?.publish(.jobStarted(buildId: nil, jobName: job.name ?? jobKey))
                     reporter?.jobStarted(key: jobKey, name: job.name)
+                    statusSink?.jobStarted(key: jobKey, name: job.name)
                     group.addTask {
                         let okErr = await self.runJob(jobKey: jobKey,
                                                       job: job,
@@ -73,7 +90,9 @@ public struct BuildEngine: Sendable {
                         batchFailed = true
                         batchError = err
                     }
+                    eventBus?.publish(.jobFinished(buildId: nil, jobName: pending[jobKey]?.name ?? jobKey, success: ok))
                     reporter?.jobFinished(key: jobKey, name: pending[jobKey]?.name, success: ok, errorMessage: err)
+                    statusSink?.jobFinished(key: jobKey, name: pending[jobKey]?.name, success: ok, errorMessage: err)
                 }
             }
             // 从 pending 移除已尝试的 ready
@@ -99,7 +118,9 @@ public struct BuildEngine: Sendable {
             if let run = step.run?.trimmingCharacters(in: .whitespacesAndNewlines), !run.isEmpty {
                 let stepEnv = mergeEnv(env, step.env)
                 let stepName = step.name ?? String(run.prefix(40))
+                eventBus?.publish(.stepStarted(buildId: nil, stepName: stepName, index: idx))
                 reporter?.stepStarted(jobKey: jobKey, index: idx, name: stepName, run: run)
+                statusSink?.stepStarted(jobKey: jobKey, index: idx, name: stepName, run: run)
                 logger.info("Run step: \(stepName) in job \(jobKey)")
                 do {
                     let result = try await subprocess.executeShellStreaming(
@@ -110,21 +131,27 @@ public struct BuildEngine: Sendable {
                         onStdout: { chunk in
                             if !chunk.isEmpty {
                                 reporter?.stepOutput(jobKey: jobKey, index: idx, stdout: chunk, stderr: "")
+                                logSink?.stepOutput(jobKey: jobKey, index: idx, stdout: chunk, stderr: "")
                             }
                         },
                         onStderr: { chunk in
                             if !chunk.isEmpty {
                                 reporter?.stepOutput(jobKey: jobKey, index: idx, stdout: "", stderr: chunk)
+                                logSink?.stepOutput(jobKey: jobKey, index: idx, stdout: "", stderr: chunk)
                             }
                         }
                     )
                     if result.exitCode != 0 {
                         let msg = "Step failed (job=\(jobKey)): exit=\(result.exitCode) stderr=\(result.standardError)"
                         logger.error("\(msg)")
+                        eventBus?.publish(.stepFinished(buildId: nil, stepName: stepName, index: idx, success: false, exitCode: result.exitCode, errorMessage: msg))
                         reporter?.stepFinished(jobKey: jobKey, index: idx, success: false, exitCode: result.exitCode, errorMessage: msg)
+                        statusSink?.stepFinished(jobKey: jobKey, index: idx, success: false, exitCode: result.exitCode, errorMessage: msg)
                         return (false, msg)
                     }
+                    eventBus?.publish(.stepFinished(buildId: nil, stepName: stepName, index: idx, success: true, exitCode: result.exitCode, errorMessage: nil))
                     reporter?.stepFinished(jobKey: jobKey, index: idx, success: true, exitCode: result.exitCode, errorMessage: nil)
+                    statusSink?.stepFinished(jobKey: jobKey, index: idx, success: true, exitCode: result.exitCode, errorMessage: nil)
                     if let arts = step.artifacts, !arts.isEmpty {
                         let produced: [ProducedArtifact] = arts.map { a in
                             let raw = a.path
@@ -142,18 +169,24 @@ public struct BuildEngine: Sendable {
                                 contentType: a.contentType
                             )
                         }
+                        eventBus?.publish(.artifactsProduced(buildId: nil, stepIndex: idx, artifacts: produced.map { $0.path }))
                         reporter?.stepArtifacts(jobKey: jobKey, index: idx, artifacts: produced)
+                        artifactSink?.stepArtifacts(jobKey: jobKey, index: idx, artifacts: produced)
                     }
                 } catch {
                     let msg = "Subprocess error in job \(jobKey): \(error.localizedDescription)"
                     logger.error("\(msg)")
+                    eventBus?.publish(.stepFinished(buildId: nil, stepName: stepName, index: idx, success: false, exitCode: -1, errorMessage: msg))
                     reporter?.stepFinished(jobKey: jobKey, index: idx, success: false, exitCode: -1, errorMessage: msg)
+                    statusSink?.stepFinished(jobKey: jobKey, index: idx, success: false, exitCode: -1, errorMessage: msg)
                     return (false, msg)
                 }
             } else if let uses = step.uses {
                 let msg = "uses not supported yet: \(uses)"
                 logger.error("\(msg)")
+                eventBus?.publish(.stepFinished(buildId: nil, stepName: step.name ?? String((step.run ?? "").prefix(40)), index: idx, success: false, exitCode: -1, errorMessage: msg))
                 reporter?.stepFinished(jobKey: jobKey, index: idx, success: false, exitCode: -1, errorMessage: msg)
+                statusSink?.stepFinished(jobKey: jobKey, index: idx, success: false, exitCode: -1, errorMessage: msg)
                 return (false, msg)
             } else {
                 continue

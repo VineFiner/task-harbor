@@ -42,15 +42,22 @@ public actor BuildQueue {
     private var state: [UUID: QueueState] = [:]
     private var startedAt: [UUID: Date] = [:]
     private var completedAt: [UUID: Date] = [:]
+    // 新增：排队开始时间，用于计算等待时长
+    private var enqueuedAt: [UUID: Date] = [:]
+    // 可选指标回调：等待时长直方图（秒）
+    private let onWaitSeconds: ((TimeInterval) -> Void)?
 
     private let maxConcurrent: Int
     private let runner: Runner
 
-    public init(maxConcurrentBuilds: Int = 3, runner: @escaping Runner = { req in
+    public init(maxConcurrentBuilds: Int = 3,
+                onWaitSeconds: ((TimeInterval) -> Void)? = nil,
+                runner: @escaping Runner = { req in
         // 默认runner：直接成功
         return BuildResult(id: req.id, success: true)
     }) {
         self.maxConcurrent = maxConcurrentBuilds
+        self.onWaitSeconds = onWaitSeconds
         self.runner = runner
     }
 
@@ -59,6 +66,7 @@ public actor BuildQueue {
         guard !stopping else { return request.id }
         waiting.append(request)
         state[request.id] = .queued
+        enqueuedAt[request.id] = Date()
         await process()
         return request.id
     }
@@ -100,6 +108,10 @@ public actor BuildQueue {
             let req = waiting.removeFirst()
             state[req.id] = .running
             startedAt[req.id] = Date()
+            if let t0 = enqueuedAt.removeValue(forKey: req.id) {
+                let wait = Date().timeIntervalSince(t0)
+                onWaitSeconds?(wait)
+            }
 
             let t = Task { () -> BuildResult in
                 let result = await runner(req)

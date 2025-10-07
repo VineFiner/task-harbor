@@ -6,13 +6,15 @@ public struct BuildTriggerRequest: Content {
     public let commit: String
     public let workflow: String?
     public let environment: [String: String]?
+    public let profile: String?
 
-    public init(repository: String, branch: String, commit: String, workflow: String? = nil, environment: [String: String]? = nil) {
+    public init(repository: String, branch: String, commit: String, workflow: String? = nil, environment: [String: String]? = nil, profile: String? = nil) {
         self.repository = repository
         self.branch = branch
         self.commit = commit
         self.workflow = workflow
         self.environment = environment
+        self.profile = profile
     }
 }
 
